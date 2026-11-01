@@ -467,53 +467,25 @@ function UrgencyPick({ m, selectedId, onSelect, locked }) {
   );
 }
 
-const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
-
-// One photo to scope. The user uploads a single image; the AI "checks" it and
-// either accepts it (pass, the conversation continues) or asks for another with
-// advice (fail). No real vision here, so the check is scripted: the first
-// attempt is rejected, the retry is accepted.
+// One photo to scope. Demo upload: one click attaches the scripted photo (no
+// file picker, nothing to reject), the AI "checks" it, and the conversation
+// continues.
 const REQUEST_SHOT = {
   label: 'Under the sink',
   instruction: 'The P-trap area, with the cabinet doors open',
   read: 'Standing water right at the P-trap joint. The slip nut is weeping.',
-  failHint: 'Too dark to read the joint. Try one with the cabinet light on, a bit closer in.',
 };
 
 function AgentMessage({ m, onUploadPhotos, uploaded }) {
   const [uploading, setUploading] = useState(false);
-  const [failNotice, setFailNotice] = useState(false); // last attempt failed
-  const [failedOnce, setFailedOnce] = useState(false); // first attempt already rejected
-  const [formatError, setFormatError] = useState(false);
-  const fileInputRef = useRef(null);
+  const uploadTimer = useRef(0);
+  useEffect(() => () => clearTimeout(uploadTimer.current), []);
 
   function handleUploadClick() {
     if (!onUploadPhotos || uploaded || uploading) return;
-    fileInputRef.current?.click();
-  }
-
-  function handleFileChange(e) {
-    if (!e.target.files?.length) return;
-    const file = e.target.files[0]; // one image
-    e.target.value = '';
-
-    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-      setFormatError(true);
-      return;
-    }
-
-    setFormatError(false);
-    setFailNotice(false);
     setUploading(true);
-    // The AI "checks" the photo: pass continues the conversation, fail asks for
-    // another with advice. Scripted: the first attempt is rejected, retry passes.
-    setTimeout(() => {
+    uploadTimer.current = setTimeout(() => {
       setUploading(false);
-      if (!failedOnce) {
-        setFailedOnce(true);
-        setFailNotice(true);
-        return; // ask for another
-      }
       onUploadPhotos();
     }, 1200);
   }
@@ -572,21 +544,6 @@ function AgentMessage({ m, onUploadPhotos, uploaded }) {
                 </div>
               </div>
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleFileChange}
-              />
-
-              {failNotice && !uploaded && (
-                <p className="mt-2.5 flex items-start gap-1.5 text-[11.5px] text-ember-500 leading-snug">
-                  <AlertCircle size={12} strokeWidth={2.2} className="shrink-0 mt-0.5" />
-                  <span>Couldn't use that one. {REQUEST_SHOT.failHint}</span>
-                </p>
-              )}
-
               {uploaded ? (
                 <div className="mt-3 inline-flex items-center gap-1.5 text-[12px] font-semibold text-sage-700">
                   <CheckCircle2 size={13} strokeWidth={2.2} />
@@ -607,11 +564,6 @@ function AgentMessage({ m, onUploadPhotos, uploaded }) {
                       <Loader2 size={13} strokeWidth={2.2} className="animate-spin" />
                       Checking photo…
                     </>
-                  ) : failNotice ? (
-                    <>
-                      <Camera size={13} strokeWidth={2} />
-                      Upload another
-                    </>
                   ) : (
                     <>
                       <Camera size={13} strokeWidth={2} />
@@ -621,12 +573,6 @@ function AgentMessage({ m, onUploadPhotos, uploaded }) {
                 </button>
               )}
 
-              {formatError && (
-                <p className="mt-2 flex items-center gap-1.5 text-[11px] text-ember-500">
-                  <AlertCircle size={11} strokeWidth={2.2} className="shrink-0" />
-                  Unsupported file. Try a JPG, PNG, GIF, or WEBP image.
-                </p>
-              )}
             </div>
           )}
           {m.follow && (
