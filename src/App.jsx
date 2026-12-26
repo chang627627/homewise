@@ -9,7 +9,10 @@ import { dur, prefersReducedMotion } from './components/v2/motion';
 import DesignSystemPage from './pages/DesignSystemPage';
 import BidFormPage from './pages/BidFormPage';
 import {
+  AT,
+  CONTRACTORS,
   DEFAULT_URGENCY,
+  GATES,
   GUTTERS_PLAN,
   JOB,
   URGENCY,
@@ -24,7 +27,11 @@ import {
 // Every artifact lives only on the Stage; the Thread points at it, never
 // mirrors it. Pane widths change only through the user's own toggles.
 
+// A line in the conversation for something Mara did on the board.
+const receiptLine = (head, result, artifact, time = AT.booked) => ({ type: 'receipt', head, result, time, target: { artifact, id: null } });
+
 const RAIL_OPEN_AT = 1440;
+const NO_LOG = [];
 const THREAD_W = { wide: 400, narrow: 360, collapsed: 56 };
 
 export default function App() {
@@ -84,6 +91,14 @@ function Shell() {
   const [photosShared, setPhotosShared] = useState(false);
   const [guttersPlanned, setGuttersPlanned] = useState(false);
 
+  // What Mara changes by hand. `hold` pauses the sink script while she does, so
+  // the visit day never arrives in the middle of a change: { id, status? },
+  // where `status` stands in for the script's own status row. `log` holds the
+  // lines those changes leave in the conversation.
+  const [scopeEdits, setScopeEdits] = useState(null);
+  const [hold, setHold] = useState(null);
+  const [log, setLog] = useState([]);
+
   const scrollMemory = useRef(new Map()); // `${taskId}:${tab}` -> scrollTop
   const nextTaskId = useRef(1);
 
@@ -102,7 +117,7 @@ function Shell() {
   // Callbacks handed to the Threads stay stable across renders (a new
   // function would restart their script timers), so they read state here.
   const latest = useRef({});
-  latest.current = { activeThread, compact, compactView, homeStaged, railOpen, unlocked };
+  latest.current = { activeThread, booking, compact, compactView, hold, homeStaged, railOpen, unlocked };
 
   const stageHome = useCallback(() => {
     setHomeStaged(true);
@@ -134,7 +149,48 @@ function Shell() {
     if (extra.recommended !== undefined) setRecommended(extra.recommended);
     if (extra.photosShared !== undefined) setPhotosShared(extra.photosShared);
     setGates((g) => (g[id] ? g : { ...g, [id]: true }));
+    // Booked again after a cancelled visit: the story picks up where it stopped.
+    if (id === GATES.book && latest.current.hold?.id === 'cancelled') {
+      const b = describeBooking(extra.booking);
+      setLog((l) => [...l, receiptLine(`You booked ${b.who}`, b.label, 'schedule')]);
+      setHold(null);
+      restage('schedule');
+    }
+  }, [restage]);
+
+  const holdVisit = useCallback((on) => {
+    setHold((h) => (on ? { id: 'changing' } : h?.id === 'changing' ? null : h));
   }, []);
+  const moveVisit = useCallback((next) => {
+    const was = describeBooking(latest.current.booking);
+    const b = describeBooking(next);
+    if (!was || !b) return;
+    setBooking(next);
+    setLog((l) => [
+      ...l,
+      receiptLine('You moved the visit', `${was.label} to ${b.label}`, 'schedule'),
+      { type: 'agent', text: `Done. ${b.who} confirmed ${b.label}.` },
+    ]);
+  }, []);
+  // Cancelling reopens the book gate, so every board goes back to the quotes.
+  const cancelVisit = useCallback(() => {
+    const was = describeBooking(latest.current.booking);
+    if (!was) return;
+    setBooking(null);
+    setGates((g) => ({ ...g, [GATES.book]: false }));
+    setHold({ id: 'cancelled', status: { state: 'needs-you', text: 'Pick a slot and book', meta: null, target: 'quotes' } });
+    setLog((l) => [
+      ...l,
+      receiptLine('You cancelled the visit', 'free', 'quotes'),
+      { type: 'agent', text: `Cancelled, and ${was.who} knows. All ${CONTRACTORS.length} quotes are still open if you want another time or another pro.` },
+    ]);
+    restage('quotes');
+  }, [restage]);
+  const rejectPros = useCallback(() => {
+    setHold({ id: 'rejected', status: { state: 'needs-you', text: `You passed on all ${CONTRACTORS.length}`, meta: null, target: 'contractors' } });
+    setLog((l) => [...l, receiptLine(`You passed on all ${CONTRACTORS.length}`, 'nothing sent', 'contractors', AT.prosMatched)]);
+  }, []);
+  const restorePros = useCallback(() => setHold(null), []);
 
   const handleEffect = (threadId, e) => {
     if (!e?.type) return;
@@ -384,6 +440,14 @@ function Shell() {
     stagedBy,
     onClearGate: clearGate,
     onRestage: restage,
+    scopeEdits,
+    onEditScope: setScopeEdits,
+    prosRejected: hold?.id === 'rejected',
+    onRejectPros: rejectPros,
+    onRestorePros: restorePros,
+    onHoldVisit: holdVisit,
+    onMoveVisit: moveVisit,
+    onCancelVisit: cancelVisit,
   };
   const overview = {
     kickoff: kickoffs[view.task] || null,
@@ -463,6 +527,8 @@ function Shell() {
             quotesIn={quotesIn}
             progress={t.variant === 'sink' ? progress : 0}
             staged={stagedFor(t.id)}
+            hold={t.variant === 'sink' ? hold : null}
+            log={t.variant === 'sink' ? log : NO_LOG}
             onEffect={onEffectFor(t.id)}
             onRestage={restage}
           />,

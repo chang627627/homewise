@@ -7,6 +7,7 @@ import DecisionBar from '../v2/DecisionBar';
 import Button from '../v2/Button';
 import Evidence from '../v2/Evidence';
 import ArtifactHeader from './matrix/ArtifactHeader';
+import { DocTitle, StatusLine } from './doc/DocParts';
 import ShowcaseDrawer from './matrix/ShowcaseDrawer';
 import {
   AI_PICK_ID,
@@ -49,12 +50,33 @@ function listPhrase(labels) {
   return labels.map((l, i) => (i ? `${l.charAt(0).toLowerCase()}${l.slice(1)}` : l)).join(', ');
 }
 
-export default function ContractorsArtifact({ gates = {}, booking = null, recommended = null, unlocked, onClearGate = () => {} }) {
+export default function ContractorsArtifact({
+  gates = {},
+  booking = null,
+  recommended = null,
+  unlocked,
+  prosRejected = false,
+  onClearGate = () => {},
+  onRejectPros,
+  onRestorePros,
+}) {
   const [showcase, setShowcase] = useState({ id: null, open: false });
   const approved = !!gates[GATES.approveOutreach];
   const status = artifactStatus('contractors', { unlocked, gates, booking });
   const pick = getContractor(AI_PICK_ID);
   const n = CONTRACTORS.length;
+
+  if (prosRejected && !approved) {
+    return (
+      <div className="mx-auto w-full max-w-[720px] pb-16">
+        <DocTitle>{`You passed on all ${n}`}</DocTitle>
+        <StatusLine status={{ state: 'idle', label: 'Nothing sent' }} sentence={`Nobody has your scope. Look at the ${n} again whenever you're ready.`} />
+        <Button variant="secondary" size="sm" className="mt-8" onClick={onRestorePros}>
+          {`Show the ${n} again`}
+        </Button>
+      </div>
+    );
+  }
 
   const receives = [
     {
@@ -178,7 +200,7 @@ export default function ContractorsArtifact({ gates = {}, booking = null, recomm
           : <span className="tabular-nums">{`Sends your scope to all ${n}. Quotes land in the conversation.`}</span>}
         actions={approved ? null : (
           <>
-            <Button variant="ghost">{`Reject all ${n}`}</Button>
+            <Button variant="ghost" onClick={onRejectPros}>{`Reject all ${n}`}</Button>
             <Button onClick={() => onClearGate(GATES.approveOutreach)}>{`Send scope to all ${n}`}</Button>
           </>
         )}

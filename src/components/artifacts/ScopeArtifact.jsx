@@ -9,7 +9,7 @@ import SectionHeading from '../v2/SectionHeading';
 import { StatusText } from '../v2/Status';
 import { enter, prefersReducedMotion } from '../v2/motion';
 import { usePrefersReducedMotion } from '../v2/useMediaQuery';
-import { DocTitle, FactsLine, StatusLine } from './doc/DocParts';
+import { DocTitle, FactsLine, StatusLine, TextButton } from './doc/DocParts';
 import {
   AT,
   BENCHMARK,
@@ -53,6 +53,23 @@ const addOnDetail = (a) => {
   return `${a.add}${credit}, ${likelihood(a.likelihood)}`;
 };
 
+// The words Mara can change: every task and every check. Hours and prices stay
+// as drafted, because the three quotes are compared against them.
+const DRAFTED = {
+  tasks: Object.fromEntries(SCOPE.tasks.map((t) => [t.id, { title: t.title, detail: t.detail }])),
+  acceptance: SCOPE.acceptance,
+};
+// Saved words, tidied: an emptied task falls back to the draft, an emptied check goes.
+const tidy = (w) => ({
+  tasks: Object.fromEntries(
+    SCOPE.tasks.map((t) => {
+      const { title, detail } = w.tasks[t.id];
+      return [t.id, { title: title.trim() || t.title, detail: detail.trim() }];
+    }),
+  ),
+  acceptance: w.acceptance.map((l) => l.trim()).filter(Boolean),
+});
+
 // Stream reveal: blocks assemble in order (header, diagnosis, labor,
 // materials, add-ons, done when, totals) once per session, and only when the
 // agent stages the draft where it can be seen. User clicks, hidden mounts and
@@ -69,7 +86,7 @@ const SKELETONS = [
   ['w-1/2', 'w-2/3'],
 ];
 
-export default function ScopeArtifact({ gates = {}, urgency, stagedBy, onClearGate }) {
+export default function ScopeArtifact({ gates = {}, urgency, stagedBy, scopeEdits = null, onEditScope, onClearGate }) {
   const approved = !!gates[GATES.approveScope];
   const sent = !!gates[GATES.approveOutreach];
 
@@ -95,10 +112,23 @@ export default function ScopeArtifact({ gates = {}, urgency, stagedBy, onClearGa
 
   const reveal = { shown: done ? SKELETONS.length : shown, streaming: streaming && !reduced };
 
+  const saved = scopeEdits || DRAFTED;
+  const [draft, setDraft] = useState(null); // the words while Mara edits, else null
+  const editing = !!draft && !approved;
+  const words = editing ? draft : saved;
+  const setTask = (id, part) => setDraft((d) => ({ ...d, tasks: { ...d.tasks, [id]: { ...d.tasks[id], ...part } } }));
+  const setCheck = (i, line) => setDraft((d) => ({ ...d, acceptance: d.acceptance.map((l, k) => (k === i ? line : l)) }));
+  const save = () => {
+    onEditScope?.(tidy(draft));
+    setDraft(null);
+  };
+
   const base = artifactStatus('scope', { gates });
   const status = approved ? { ...base, label: `${base.label} ${AT.scopeApproved}` } : base;
   const sentence = !approved
-    ? 'AI draft from your photos and answers. Edit anything before contractors see it.'
+    ? scopeEdits
+      ? 'Edited by you. Contractors see it only after you approve.'
+      : 'AI draft from your photos and answers. Edit the work and the checks before contractors see it.'
     : sent
       ? `Locked as v1, sent to ${CONTRACTORS.length} contractors`
       : 'Locked as v1';
@@ -146,8 +176,17 @@ export default function ScopeArtifact({ gates = {}, urgency, stagedBy, onClearGa
             {SCOPE.tasks.map((t) => (
               <div role="row" key={t.id} className={`${LABOR_COLS} border-b border-line py-3`}>
                 <div role="cell" className="min-w-0">
-                  <div className="text-ui font-medium text-ink-900">{t.title}</div>
-                  <div className="mt-0.5 text-meta text-ink-500">{t.detail}</div>
+                  {editing ? (
+                    <>
+                      <EditLine first={t.n === 1} label={`Task ${t.n}`} value={words.tasks[t.id].title} onChange={(title) => setTask(t.id, { title })} className="text-ui font-medium text-ink-900" />
+                      <EditLine label={`Task ${t.n}, details`} value={words.tasks[t.id].detail} onChange={(detail) => setTask(t.id, { detail })} className="mt-1 text-meta text-ink-700" />
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-ui font-medium text-ink-900">{words.tasks[t.id].title}</div>
+                      {words.tasks[t.id].detail && <div className="mt-0.5 text-meta text-ink-500">{words.tasks[t.id].detail}</div>}
+                    </>
+                  )}
                 </div>
                 <div role="cell" className="text-right text-ui tabular-nums text-ink-700">{t.hours.toFixed(2)}</div>
               </div>
@@ -202,13 +241,20 @@ export default function ScopeArtifact({ gates = {}, urgency, stagedBy, onClearGa
         <Block i={5} className="mt-10" {...reveal}>
           <SectionHeading title="Done when" />
           <ol className="space-y-2 text-ui leading-[22px] tabular-nums text-ink-700">
-            {SCOPE.acceptance.map((line, i) => (
-              <li key={line} className="grid grid-cols-[20px_1fr]">
-                <span className="text-meta leading-[22px] tabular-nums text-ink-500">{i + 1}.</span>
-                <span className="text-pretty">{line}</span>
+            {words.acceptance.map((line, i) => (
+              <li key={editing ? i : line} className="grid grid-cols-[20px_1fr]">
+                <span className={`text-meta leading-[22px] tabular-nums text-ink-500 ${editing ? 'pt-1' : ''}`}>{i + 1}.</span>
+                {editing
+                  ? <EditLine label={`Check ${i + 1}`} value={line} onChange={(v) => setCheck(i, v)} className="text-ui text-ink-900" />
+                  : <span className="text-pretty">{line}</span>}
               </li>
             ))}
           </ol>
+          {editing && (
+            <TextButton size="meta" className="ml-5 mt-3" onClick={() => setDraft((d) => ({ ...d, acceptance: [...d.acceptance, ''] }))}>
+              Add a check
+            </TextButton>
+          )}
         </Block>
 
         <Block i={6} className="mt-8" {...reveal}>
@@ -240,11 +286,20 @@ export default function ScopeArtifact({ gates = {}, urgency, stagedBy, onClearGa
       {done && (
         <div className="contents print:hidden">
           <DecisionBar
-            note={approved ? <StatusText state={status.state}>{status.label}</StatusText> : `Next: Homewise verifies ${CONTRACTORS.length} local plumbers.`}
+            note={
+              approved ? <StatusText state={status.state}>{status.label}</StatusText>
+                : editing ? 'You change the words. Hours and prices stay as drafted.'
+                  : `Next: Homewise verifies ${CONTRACTORS.length} local plumbers.`
+            }
             actions={
-              approved ? null : (
+              approved ? null : editing ? (
                 <>
-                  <Button variant="ghost">Edit scope</Button>
+                  <Button variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+                  <Button onClick={save}>Save changes</Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="ghost" onClick={() => setDraft(saved)}>Edit scope</Button>
                   <Button onClick={() => onClearGate?.(GATES.approveScope)}>Approve and find contractors</Button>
                 </>
               )
@@ -253,6 +308,32 @@ export default function ScopeArtifact({ gates = {}, urgency, stagedBy, onClearGa
         </div>
       )}
     </div>
+  );
+}
+
+// A line of the scope while it is being edited: the same words in the same
+// place, in a box that grows with them. The first one takes the cursor.
+function EditLine({ label, value, onChange, first = false, className = '' }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  useEffect(() => {
+    if (first) ref.current?.focus();
+  }, []);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={`-mx-2 block w-[calc(100%+16px)] resize-none overflow-hidden rounded-md bg-canvas-v2 px-2 py-1 ring-1 ring-inset ring-line
+        transition-shadow duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink-900/25 ${className}`}
+    />
   );
 }
 

@@ -141,6 +141,21 @@ export const AC_KICKOFFS = [
   { label: 'Upstairs is barely cooling', message: 'The upstairs AC is barely cooling.', railTitle: 'Upstairs AC weak' },
 ];
 
+// What Homewise can take on from a typed first message. Anything else gets an
+// honest no and the same choices again: no job opens for the wrong problem.
+const TAKES = {
+  sink: /\b(sinks?|faucets?|taps?|p-?traps?)\b|\bkitchen\b.*\b(leak\w*|drip\w*|water|wet|puddle|flood\w*|pipes?)\b|\b(leak\w*|drip\w*|water|wet|puddle|flood\w*|pipes?)\b.*\bkitchen\b/i,
+  fresh: /\b(ac|a\/c|hvac|air con\w*|cool\w*|warm air|thermostat|condenser)\b/i,
+};
+// A sink somewhere else, or one that is blocked rather than leaking.
+const NOT_THIS_SINK = /\b(bath\w*|toilet|shower|tub|laundry|basement|garage|outdoor|clog\w*|block\w*|smell\w*|disposal)\b/i;
+export const canTake = (variant, text) =>
+  (TAKES[variant] || TAKES.fresh).test(text) && !(variant === 'sink' && NOT_THIS_SINK.test(text));
+export const DECLINES = {
+  sink: "I can't take that one yet. Right now I handle kitchen sink leaks. If you have one, pick it below.",
+  fresh: "I can't take that one yet. Right now I can look at your AC. If it's acting up, pick what it's doing below.",
+};
+
 const URGENCY_REPLIES = {
   urgent: 'Active leak right now. Need someone today.',
   soon: 'Slow leak. Sometime this week is fine.',
@@ -183,8 +198,8 @@ function compareLine() {
 }
 
 function bookedLine(c) {
-  const { who, pronoun: p } = c.b;
-  const backup = backupFor(c.booking)?.contractor;
+  const { who, pronoun: p } = c.first;
+  const backup = backupFor(c.firstBooking)?.contractor;
   const arrive = `${p.subject} ${p.plural ? 'arrive' : 'arrives'}`;
   return `Booked. ${who} texts you ${REMINDER_MIN} minutes before ${arrive}${backup ? `, and ${backup.short} stays on standby` : ''}.`;
 }
@@ -239,7 +254,7 @@ export const GROUPS = {
   },
   booking: {
     head: 'Booked and added to calendar',
-    meta: (members, c) => c.b.label,
+    meta: (members, c) => c.first.label,
     target: stage('schedule', 'when'),
   },
   closeout: {
@@ -385,8 +400,8 @@ const sink = [
     (c) => (c.b.changeDeadline ? `Change by ${c.b.changeDeadline}` : `Call ${c.b.who} to change`),
   ),
   phase('booking'),
-  receipt((c) => `You booked ${c.b.who}`, (c) => c.b.label, AT.booked, (c) => stage('quotes', `book:${c.b.contractor.id}`), { mark: 'booked', wait: 400 }),
-  receipt((c) => `Confirmed with ${c.b.who}`, (c) => c.b.window, AT.booked, stage('schedule', 'when'), { group: 'booking' }),
+  receipt((c) => `You booked ${c.first.who}`, (c) => c.first.label, AT.booked, (c) => stage('quotes', `book:${c.first.contractor.id}`), { mark: 'booked', wait: 400 }),
+  receipt((c) => `Confirmed with ${c.first.who}`, (c) => c.first.window, AT.booked, stage('schedule', 'when'), { group: 'booking' }),
   receipt('Added to calendar', `reminder ${REMINDER_MIN} min`, AT.booked, stage('schedule', 'when'), { group: 'booking' }),
   effect({ type: 'stage', artifact: 'schedule' }),
   agent(bookedLine),

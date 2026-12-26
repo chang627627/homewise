@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import Button from '../v2/Button';
+import Chip from '../v2/Chip';
 import Evidence from '../v2/Evidence';
 import LabelValue from '../v2/LabelValue';
 import { DocTitle, NotBooked, StatusLine, TextButton, includes } from './doc/DocParts';
 import {
+  CONTRACTORS,
   GATES,
   HOME,
   JOB,
@@ -27,8 +29,18 @@ function dayClass(d, finished) {
   return 'text-ink-700';
 }
 
-export default function ScheduleArtifact({ booking, gates = {}, unlocked, recommended }) {
+export default function ScheduleArtifact({ booking, gates = {}, unlocked, recommended, onHoldVisit, onMoveVisit, onCancelVisit }) {
   const b = describeBooking(booking);
+  const id = useId();
+  // null, 'move' or 'cancel'. While either is open the story waits.
+  const [change, setChange] = useState(null);
+  const [slotId, setSlotId] = useState(null);
+  const open = change !== null;
+  useEffect(() => {
+    if (!open) return undefined;
+    onHoldVisit?.(true);
+    return () => onHoldVisit?.(false);
+  }, [open, onHoldVisit]);
   if (!b) return <NotBooked title="No visit booked yet" />;
 
   const c = b.contractor;
@@ -67,6 +79,16 @@ export default function ScheduleArtifact({ booking, gates = {}, unlocked, recomm
   ];
 
   const tel = `tel:${c.phone.replace(/\D/g, '')}`;
+
+  const others = c.slots.filter((s) => s.id !== b.slot.id);
+  const start = (kind) => {
+    setSlotId(null);
+    setChange(kind);
+  };
+  const move = () => {
+    onMoveVisit?.({ contractorId: c.id, slotId });
+    setChange(null);
+  };
 
   return (
     <div className="mx-auto w-full max-w-[720px] pb-16">
@@ -107,6 +129,28 @@ export default function ScheduleArtifact({ booking, gates = {}, unlocked, recomm
         <p className="mt-8 text-meta text-ink-500">
           {recommended === 'yes' ? 'Recommendation logged. Saved to your home file.' : 'Saved to your home file.'}
         </p>
+      ) : change === 'move' ? (
+        <section aria-labelledby={`${id}-move`} className="mt-8">
+          <h2 id={`${id}-move`} className="text-heading text-ink-900">{`Other times ${b.who} offered`}</h2>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {others.map((s) => (
+              <Chip key={s.id} on={s.id === slotId} onClick={() => setSlotId(s.id)}>{s.label}</Chip>
+            ))}
+          </div>
+          <div className="mt-5 flex items-center gap-2">
+            <Button size="sm" disabled={!slotId} onClick={move}>Move the visit</Button>
+            <Button size="sm" variant="ghost" onClick={() => setChange(null)}>{`Keep ${b.label}`}</Button>
+          </div>
+        </section>
+      ) : change === 'cancel' ? (
+        <section aria-labelledby={`${id}-cancel`} className="mt-8">
+          <h2 id={`${id}-cancel`} className="text-heading text-ink-900">{`Cancel ${b.who}'s visit?`}</h2>
+          <p className="mt-1 text-meta tabular-nums text-ink-500">{`Free until ${b.changeDeadline}. All ${CONTRACTORS.length} quotes stay open.`}</p>
+          <div className="mt-5 flex items-center gap-2">
+            <Button size="sm" onClick={() => onCancelVisit?.()}>Cancel the visit</Button>
+            <Button size="sm" variant="ghost" onClick={() => setChange(null)}>Keep it</Button>
+          </div>
+        </section>
       ) : (
         <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
           <Button variant="secondary" size="sm" as="a" href={tel}>
@@ -114,8 +158,8 @@ export default function ScheduleArtifact({ booking, gates = {}, unlocked, recomm
           </Button>
           {!finished && b.changeDeadline && (
             <>
-              <TextButton>Reschedule</TextButton>
-              <TextButton muted>Cancel visit</TextButton>
+              <TextButton onClick={() => start('move')}>Reschedule</TextButton>
+              <TextButton muted onClick={() => start('cancel')}>Cancel visit</TextButton>
             </>
           )}
         </div>

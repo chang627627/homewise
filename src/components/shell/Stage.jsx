@@ -71,7 +71,7 @@ function provenanceFor(view, { quotesIn, booking }) {
         ? `Collecting since ${AT.outreachSent}`
         : `Compared by Homewise · ${AT.quotesCompared}`;
     case 'schedule':
-      return `Booked by Homewise · ${AT.booked}`;
+      return describeBooking(booking) ? `Booked by Homewise · ${AT.booked}` : null; // a cancelled visit has none
     case 'completion': {
       const b = describeBooking(booking);
       return b ? `Reported by ${b.who} · ${fmtDateTime(b.completedAt)}` : null;

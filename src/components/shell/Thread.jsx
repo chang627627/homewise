@@ -12,12 +12,14 @@ import Composer from './thread/Composer';
 import { ActivityRail, AgentProse, DayMarker, FinishLine, PhaseHeader, PlanList, Receipt, ReceiptGroup, UserMessage } from './thread/lines';
 import {
   AC_KICKOFFS,
+  DECLINES,
   GROUPS,
   PHASES,
   PROGRESS_MARKS,
   SCRIPTS,
   SINK_KICKOFFS,
   WAIT,
+  canTake,
   flagFor,
   initialStep,
   resolve,
@@ -48,6 +50,8 @@ export default function Thread({
   recommended = null,
   progress,
   staged = null,
+  hold = null, // { id, status? }: a change in progress on the board; the script waits
+  log = [], // lines those changes leave here
   onEffect,
   onRestage,
 }) {
@@ -63,7 +67,7 @@ export default function Thread({
   const [ladderChoice, setLadderChoice] = useState(null);
   const [groupOpen, setGroupOpen] = useState({});
   const [phaseOpen, setPhaseOpen] = useState({});
-  const [notes, setNotes] = useState([]); // typed outside the kickoff: { text, at: script index }
+  const [notes, setNotes] = useState([]); // typed outside the kickoff, or logged from the board: { text | e, at: script index }
   const [onScreen, setOnScreen] = useState(true);
   const [scrolled, onScrolled] = useScrolled();
   const narrow = useMediaQuery('(max-width: 1279px)');
@@ -78,6 +82,7 @@ export default function Thread({
   const lastTop = useRef(0);
   const fired = useRef(new Set());
   const uploadTimer = useRef(0);
+  const declineTimer = useRef(0);
   const emit = useRef(onEffect);
   emit.current = onEffect;
 
@@ -85,12 +90,24 @@ export default function Thread({
   const kicked = variant === 'gutters' || kickoff !== null;
   const u = urgency || urgencyChoice || DEFAULT_URGENCY;
   // Booking copy follows the booked column; before the book gate there is none.
-  const bookedAs = variant === 'gutters' || g[GATES.book] ? (describeBooking(booking) ? booking : DEFAULT_BOOKING) : null;
+  // A visit can be moved or cancelled later: `first` keeps the lines that
+  // reported the booking true, and a cancelled one stays in `lastBooking`.
+  const firstBooking = useRef(null);
+  const lastBooking = useRef(null);
+  if (g[GATES.book] && describeBooking(booking)) {
+    firstBooking.current = firstBooking.current || booking;
+    lastBooking.current = booking;
+  }
+  const bookedAs = variant === 'gutters' || g[GATES.book] || lastBooking.current
+    ? (describeBooking(booking) ? booking : lastBooking.current || DEFAULT_BOOKING)
+    : null;
   const ctx = {
     urgency: u,
     urgencyChoice,
     b: bookedAs ? describeBooking(bookedAs) : null,
+    first: describeBooking(firstBooking.current || bookedAs),
     booking: bookedAs,
+    firstBooking: firstBooking.current || bookedAs,
     kickoff,
     ladderChoice,
     recommended,
@@ -116,12 +133,13 @@ export default function Thread({
   };
   const current = script[step];
   const parked = current?.type === 'gate' && !cleared(current.id) ? current : null;
+  const held = !!hold;
 
   // Script engine: wait, then reveal; gates block; effects fire once. Keyed on
   // the step and its gate only (ctx comes from a ref), so a shell re-render
   // never restarts a pause in progress.
   useEffect(() => {
-    if (!current || parked) return undefined;
+    if (!current || parked || held) return undefined;
     const c = ctxRef.current;
     const next = () => setStep((s) => (s === step ? s + 1 : s));
     if ((current.when && !current.when(c)) || current.type === 'gate' || current.type === 'status' || current.type === 'phase') {
@@ -138,9 +156,12 @@ export default function Thread({
     }
     const t = setTimeout(next, resolve(current.wait, c) ?? WAIT[current.type] ?? 650);
     return () => clearTimeout(t);
-  }, [step, parked]);
+  }, [step, parked, held]);
 
-  useEffect(() => () => clearTimeout(uploadTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(uploadTimer.current);
+    clearTimeout(declineTimer.current);
+  }, []);
 
   // What has played so far, and the latest status-row entry.
   const shown = Math.min(step, script.length);
@@ -157,6 +178,7 @@ export default function Thread({
       phaseStarts.push({ id: e.id, i });
     } else if (RENDERED.has(e.type)) visible.push({ e, i, phase: phaseId });
   }
+  if (hold?.status) status = hold.status;
   const phaseAt = (i) => {
     let id = null;
     phaseStarts.forEach((p) => {
@@ -170,7 +192,7 @@ export default function Thread({
   };
   const photosRead = visible.some(({ e }) => e.readsPhotos);
 
-  const planSteps = PLAN.map((s) => ({ ...s, done: reached(s.mark), current: false }));
+  const planSteps = PLAN.map((s) => ({ ...s, done: reached(s.mark) && !(s.id === 'book' && hold?.id === 'cancelled'), current: false }));
   const currentStep = planApproved ? planSteps.findIndex((s) => !s.done) : -1;
   if (currentStep !== -1) planSteps[currentStep].current = true;
   const localProgress = PROGRESS_MARKS.filter(reached).length / PROGRESS_MARKS.length;
@@ -245,6 +267,16 @@ export default function Thread({
     return () => ro.disconnect();
   }, [compact]);
 
+  // A change made on the board is logged where the conversation stands.
+  const logged = useRef(0);
+  useEffect(() => {
+    if (log.length <= logged.current) return;
+    const added = log.slice(logged.current).map((e) => ({ e, at: shown }));
+    logged.current = log.length;
+    pinned.current = true;
+    setNotes((prev) => [...prev, ...added]);
+  }, [log]);
+
   const answer = (option) => {
     if (!parked) return;
     if (parked.id === 'kickoff') setKickoff(option.value);
@@ -269,7 +301,14 @@ export default function Thread({
   // later stays in the thread as her turn; only a dock answer moves the script.
   const send = (text) => {
     pinned.current = true;
-    if (parked?.id === 'kickoff') setKickoff({ label: text, message: text, railTitle: kickoffs[0].railTitle });
+    if (parked?.id === 'kickoff' && !canTake(variant, text)) {
+      // Not a job it can do: Homewise says so and the choices stay where they are.
+      setNotes((prev) => [...prev, { text, at: shown }]);
+      clearTimeout(declineTimer.current);
+      declineTimer.current = setTimeout(() => {
+        setNotes((prev) => [...prev, { e: { type: 'agent', text: DECLINES[variant] || DECLINES.fresh }, at: shown }]);
+      }, WAIT.agent);
+    } else if (parked?.id === 'kickoff') setKickoff({ label: text, message: text, railTitle: kickoffs[0].railTitle });
     else setNotes((prev) => [...prev, { text, at: shown }]);
   };
 
@@ -284,7 +323,8 @@ export default function Thread({
   let ni = 0;
   const notesBefore = (i) => {
     for (; ni < notes.length && notes[ni].at <= i; ni += 1) {
-      items.push({ kind: 'user', key: `n${ni}`, first: notes[ni].at, phase: phaseAt(notes[ni].at), e: { type: 'user', text: notes[ni].text } });
+      const e = notes[ni].e || { type: 'user', text: notes[ni].text };
+      items.push({ kind: e.type, key: `n${ni}`, first: notes[ni].at, phase: phaseAt(notes[ni].at), e });
     }
   };
   visible.forEach(({ e, i, phase: ph }) => {
